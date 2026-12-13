@@ -1,0 +1,678 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[english,french]{babel}
+\usepackage[margin=2.3cm,top=2.2cm,bottom=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage[table]{xcolor}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{amsmath,amssymb}
+\usepackage{fancyvrb}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{bleu}{HTML}{2F5D8C}
+\definecolor{gris}{HTML}{F3F5F8}
+\definecolor{trait}{HTML}{B8C4D0}
+
+\captionsetup{font=small,labelfont=bf,labelsep=period}
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{1.5em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Projet 05 · Fine-tuning d'un résumeur de dialogues}
+\fancyhead[R]{\small ENSA Tétouan · BDAI}
+\fancyfoot[C]{\small \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Texte anglais (sorties des modèles, références)
+\newcommand{\en}[1]{\foreignlanguage{english}{\textit{#1}}}
+% Balise de locuteur
+\newcommand{\pers}[1]{\texttt{\#Person#1\#}}
+% Encadré pour un dialogue
+\newenvironment{dialogue}
+  {\par\smallskip\noindent\begin{minipage}{\linewidth}\begin{tcbcadre}}
+  {\end{tcbcadre}\end{minipage}\par\smallskip}
+\newsavebox{\boitedialogue}
+\newenvironment{tcbcadre}
+  {\begin{lrbox}{\boitedialogue}\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}\small\selectlanguage{english}}
+  {\end{minipage}\end{lrbox}\fcolorbox{trait}{gris}{\usebox{\boitedialogue}}}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+% ======================================================================
+% Page de garde
+% ======================================================================
+\begin{titlepage}
+\centering
+{\large École Nationale des Sciences Appliquées de Tétouan\par}
+\vspace{2pt}
+{\normalsize Département Intelligence Artificielle et Digitalisation\par}
+{\normalsize Filière Data Science, Big Data et Intelligence Artificielle\par}
+\vspace{3.2cm}
+{\color{bleu}\rule{\linewidth}{1pt}\par}
+\vspace{0.6cm}
+{\large\scshape Rapport du projet 05\par}
+\vspace{0.5cm}
+{\LARGE\bfseries Fine-tuning d'un résumeur de dialogues\par}
+\vspace{0.4cm}
+{\large FLAN-T5-small sur DialogSum : effet de la quantité de données,\\ adaptation LoRA et évaluation de la fidélité\par}
+\vspace{0.6cm}
+{\color{bleu}\rule{\linewidth}{1pt}\par}
+\vspace{0.8cm}
+{\normalsize Module : Traitement automatique du langage naturel\par}
+\vfill
+\begin{minipage}[t]{0.45\linewidth}
+\raggedright
+{\small Réalisé par :}\\[3pt]
+{\large\bfseries Bachirou KONATE}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.45\linewidth}
+\raggedleft
+{\small Encadré par :}\\[3pt]
+{\large\bfseries Pr. Anass BELCAID}
+\end{minipage}
+\vspace{2.5cm}
+
+{\normalsize Année universitaire 2026-2027\par}
+\end{titlepage}
+
+\tableofcontents
+\thispagestyle{fancy}
+\newpage
+
+% ======================================================================
+\section*{Introduction}
+\addcontentsline{toc}{section}{Introduction}
+% ======================================================================
+
+Résumer une conversation ne consiste pas seulement à produire un texte court et fluide. L'information est répartie entre plusieurs personnes, avec des questions, des hésitations et des revirements. Un bon résumé doit retrouver ce qui a été décidé, dire qui a proposé ou accepté quoi, et ne rien ajouter. Un résumé bien écrit qui attribue une décision à la mauvaise personne reste un mauvais résumé.
+
+Dans ce projet, nous avons adapté un petit modèle de langue pré-entraîné, \texttt{google/flan-t5-small}, au résumé de dialogues avec le jeu de données DialogSum, à l'aide de l'écosystème Hugging Face (\texttt{transformers}, \texttt{datasets}, \texttt{peft}, \texttt{evaluate}). Le rapport suit les cinq questions de l'énoncé :
+\begin{enumerate}
+  \item que sait faire le modèle avant tout entraînement ?
+  \item que contiennent les données, et que vont-elles lui apprendre ?
+  \item le fine-tuning complet améliore-t-il les résumés, et avec combien d'exemples ?
+  \item une adaptation légère (LoRA) donne-t-elle des gains comparables pour un coût moindre ?
+  \item les résumés obtenus sont-ils réellement meilleurs, au-delà des scores automatiques ?
+\end{enumerate}
+
+Toutes les expériences ont été exécutées sur Google Colab avec un GPU NVIDIA Tesla T4 (15 Go). L'implémentation tient en quatre notebooks, décrits en annexe avec l'environnement et la façon de charger le modèle retenu.
+
+\paragraph{En résumé.} Le modèle d'origine ne résume pas : il recopie une réplique (ROUGE-L de 18,0 sur le test). Le fine-tuning complet double ce score (39,1), et la majeure partie du gain est déjà obtenue avec 10 \% des données. LoRA, qui n'entraîne que 0,9 \% des paramètres, atteint 37,7 avec un fichier sauvegardé 113 fois plus petit. Mais la notation en aveugle montre que les modèles affinés se trompent souvent sur les personnes : plus de la moitié de leurs résumés contiennent une erreur d'attribution, que ROUGE ne détecte pas.
+
+% ======================================================================
+\section{Ce que le modèle d'origine sait déjà faire}
+% ======================================================================
+
+\subsection{Choix du point de départ}
+
+Nous avons retenu \texttt{google/flan-t5-small}, un modèle encodeur-décodeur de 77 millions de paramètres. Trois raisons justifient ce choix :
+\begin{itemize}
+  \item \textbf{l'architecture} : un modèle séquence-à-séquence est naturel pour transformer un texte (le dialogue) en un autre (le résumé) ;
+  \item \textbf{le matériel} : sa taille permet d'entraîner le modèle complet plusieurs fois sur un T4 gratuit, ce qui rend possibles la comparaison des quantités de données et la répétition avec deux graines ;
+  \item \textbf{l'instruction tuning} : FLAN-T5 a déjà été ajusté sur un grand ensemble de tâches formulées comme des consignes, dont des tâches de résumé.
+\end{itemize}
+
+Ce dernier point change l'interprétation de la baseline. Le modèle connaît déjà la consigne \og résume \fg{} : l'écart mesuré après fine-tuning porte donc sur l'adaptation à \emph{ce type} de conversation et à \emph{ce style} de résumé, pas sur l'apprentissage de la notion même de résumé. Nous avons entraîné en précision fp32 : T5 est connu pour être instable en fp16, et le T4 ne gère pas le format bf16.
+
+\subsection{Protocole de mesure}
+
+Le modèle reçoit la consigne suivie du dialogue :
+\begin{center}
+\texttt{Summarize the following conversation.\textbackslash n\textbackslash n\{dialogue\}\textbackslash n\textbackslash nSummary:}
+\end{center}
+L'entrée est tronquée à 512 jetons. Les réglages de génération sont fixés une fois pour toutes et réutilisés à l'identique pour tous les modèles du projet (tableau~\ref{tab:generation}), afin que les comparaisons ne dépendent que des poids.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lll}
+\toprule
+Réglage & Valeur & Rôle \\
+\midrule
+\texttt{num\_beams} & 4 & recherche en faisceau \\
+\texttt{max\_new\_tokens} & 128 & longueur maximale du résumé \\
+\texttt{no\_repeat\_ngram\_size} & 3 & interdit de répéter un trigramme \\
+\texttt{length\_penalty} & 1,0 & pas de préférence de longueur \\
+\texttt{early\_stopping} & vrai & arrêt quand les faisceaux sont terminés \\
+\bottomrule
+\end{tabular}
+\caption{Réglages de génération, communs à tous les modèles.}
+\label{tab:generation}
+\end{table}
+
+La performance est mesurée par ROUGE-1, ROUGE-2 et ROUGE-L (avec racinisation), sur la validation (500 dialogues, une référence chacun) et sur le test (500 dialogues, trois références chacun).
+
+\subsection{Résultats}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+ & ROUGE-1 & ROUGE-2 & ROUGE-L \\
+\midrule
+Validation (1 référence) & 14,97 & 4,97 & 13,48 \\
+Test (3 références) & 20,06 & 6,75 & 18,04 \\
+\bottomrule
+\end{tabular}
+\caption{Modèle d'origine, sans entraînement. Génération de la validation en 28 s et du test en 22 s sur T4.}
+\label{tab:baseline}
+\end{table}
+
+Le score du test est plus élevé parce que chaque dialogue y a trois références : le résumé n'a besoin de ressembler qu'à l'une d'entre elles.
+
+\subsection{Ce que montrent les résumés}
+
+La lecture des sorties est plus parlante que les scores. \textbf{Le modèle d'origine ne résume pas : il recopie ou reformule une seule réplique}, souvent la première ou la dernière, à la première personne et sans les balises \pers{1} et \pers{2} que les références utilisent. Voici un échec typique (validation, \texttt{dev\_0}) :
+
+\begin{dialogue}
+\#Person1\#: Hello, how are you doing today?\\
+\#Person2\#: I've been having trouble breathing lately.\\
+\#Person1\#: Have you had any type of cold lately?\\
+\#Person2\#: No, I haven't had a cold. I just have a heavy feeling in my chest when I try to breathe.\\
+\#Person1\#: Do you have any allergies that you know of?\\
+\#Person2\#: No, I don't have any allergies that I know of.\\
+\#Person1\#: Does this happen all the time or mostly when you are active?\\
+\#Person2\#: It happens a lot when I work out.\\
+\#Person1\#: I am going to send you to a pulmonary specialist who can run tests on you for asthma.\\
+\#Person2\#: Thank you for your help, doctor.\\[4pt]
+\textbf{Référence :} \#Person2\# has trouble breathing. The doctor asks \#Person2\# about it and will send \#Person2\# to a pulmonary specialist.\\
+\textbf{Baseline :} How are you doing today? \hfill \textrm{\upshape(ROUGE-L 0,0)}
+\end{dialogue}
+
+Le tableau~\ref{tab:exemples-baseline} rassemble d'autres exemples, choisis parmi les deux meilleurs scores, les deux pires et des tirages au hasard.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l c Y Y Y}
+\toprule
+Dialogue & R-L & Référence & Baseline & Observation \\
+\midrule
+\texttt{dev\_82} (emploi) & 63,6 & \en{\#Person1\# wants to find a job at the computer center.} & \en{I'd like to apply for a job at the computer center.} & réplique recopiée ; sens juste, locuteur perdu \\
+\texttt{dev\_322} (bus) & 66,7 & \en{\#Person1\# urges \#Person2\# to get on the bus.} & \en{Get on the bus.} & réplique recopiée, bon score par chance \\
+\texttt{dev\_485} (hôtel) & 0,0 & \en{\#Person1\# assists Mr. Bradley to fill out a form to check-in\ldots} & \en{Thank you, sir.} & aucune information \\
+\texttt{dev\_472} (rencontre) & 11,1 & \en{Mary and \#Person1\# recall the first time they met.} & \en{M: What did you do when you met Mary?} & locuteur \og M \fg{} inventé \\
+\texttt{dev\_46} (chien perdu) & 6,5 & \en{Lucy's dog Rusty was lost. Glenn\ldots helps Lucy find Rusty\ldots} & \en{Lucy, I'm sorry to hear that.} & l'issue (le chien est retrouvé) manque \\
+\bottomrule
+\end{tabularx}
+\caption{Exemples annotés du modèle d'origine (validation).}
+\label{tab:exemples-baseline}
+\end{table}
+
+Les deux meilleurs scores sont trompeurs : ils viennent d'une réplique qui contient par hasard les mots de la référence. Le modèle préserve parfois un fait isolé, mais il perd presque toujours l'issue de la conversation et qui en est l'auteur. Il invente rarement des faits, simplement parce qu'il n'affirme presque rien. Le point de départ est donc net : \textbf{le modèle comprend la consigne mais ne sait pas condenser un échange}.
+
+% ======================================================================
+\section{Ce que les données enseignent}
+% ======================================================================
+
+\subsection{Profil de DialogSum}
+
+Nous avons chargé DialogSum (\texttt{knkarthick/dialogsum}) fichier par fichier pour constater sa structure plutôt que la supposer. Le test compte 1~500 lignes mais seulement 500 dialogues : chacun y est résumé par trois annotateurs. Le fichier \texttt{holdout} (100 dialogues) n'a aucun résumé et n'a pas été utilisé.
+
+\begin{table}[H]
+\centering\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{l r c c r r r c r r}
+\toprule
+ & & Tours & 3 locuteurs & \multicolumn{3}{c}{Entrée (jetons)} & Tronqués & \multicolumn{2}{c}{Résumé (jetons)} \\
+\cmidrule(lr){5-7}\cmidrule(lr){9-10}
+Partition & Dialogues & (médiane) & ou plus & p50 & p95 & max & à 512 & p50 & p95 \\
+\midrule
+Entraînement & 12~458 & 9 & 1,0 \% & 211 & 425 & 1~578 & 2,1 \% & 38 & 73 \\
+Validation & 500 & 9 & 1,0 \% & 207 & 410 & 796 & 1,6 \% & 35 & 70 \\
+Test & 500 & 9 & 0,8 \% & 221 & 429 & 1~466 & 2,6 \% & 30 & 57 \\
+\bottomrule
+\end{tabular}
+\caption{Profil des trois partitions (consigne comprise dans la longueur d'entrée).}
+\label{tab:profil}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/profil_train.png}
+\caption{Entraînement : longueur des entrées, longueur des résumés et nombre de locuteurs par dialogue.}
+\label{fig:profil}
+\end{figure}
+
+Les conversations sont courtes et quotidiennes : 9 tours en médiane, et 99 \% n'ont que deux locuteurs. Les thèmes les plus fréquents sont les achats (174), les entretiens d'embauche (161), les discussions informelles (125) et les appels téléphoniques (89). Le jeu représente donc bien le résumé d'échanges courts à deux personnes, beaucoup moins les réunions à plusieurs ou les longues discussions. Les trois partitions ont des profils très proches, ce qui rend la validation représentative du test.
+
+\subsection{Qualité des résumés de référence}
+
+Les références suivent une convention stable : troisième personne, locuteurs désignés par \pers{1}, \pers{2} ou par leur prénom quand il apparaît, une à trois phrases. Pour repérer les références difficiles à utiliser comme supervision, nous avons défini quatre signaux simples (tableau~\ref{tab:signaux}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llccc}
+\toprule
+Signal & Définition & Entraînement & Validation & Test \\
+\midrule
+Trop court & moins de 8 mots & 142 & 9 & 46 \\
+Locuteur absent & cite un \pers{N} absent du dialogue & 0 & 0 & 0 \\
+Peu couvrant & rapport de longueur au 1\textsuperscript{er} centile & 125 & 5 & 15 \\
+Copie & plus de 80 \% de trigrammes repris du dialogue & 0 & 0 & 1 \\
+\bottomrule
+\end{tabular}
+\caption{Références signalées par partition.}
+\label{tab:signaux}
+\end{table}
+
+La relecture d'un échantillon de cas signalés montre que les résumés courts sont en général justes (\en{\#Person2\# requests \#Person1\# to enlarge the picture.}) : un dialogue court appelle un résumé court. Nous les avons gardés. Aucune référence ne cite de locuteur inexistant. Le seul défaut net observé est un dialogue dont un passage est dupliqué (\texttt{train\_6485}), un bruit de collecte sans effet sur la référence. Nous en concluons que les références sont globalement fiables, mais qu'elles varient en niveau de détail : une même situation peut être résumée en une phrase ou en trois, ce qui limite le score ROUGE maximal atteignable.
+
+\subsection{Entrée, cible et troncature}
+
+Le modèle reçoit la consigne et le dialogue ; sa cible est la référence, tronquée à 128 jetons. Voici un exemple préparé tel qu'il est fourni au modèle (\texttt{train\_102}, 150 jetons, non tronqué) :
+
+\begin{dialogue}
+\textbf{Entrée :} Summarize the following conversation.\\[2pt]
+\#Person1\#: Susan! Why didn't you tell me that you were taking over the Silk Company account?\\
+\#Person2\#: I thought you knew, Todd. It was decided last week. I guess you weren't at the meeting.\\
+\#Person1\#: You know I wasn't at the meeting. I was meeting with Mr. Wei about this account. I've been on this for a month and a half.\\
+\#Person2\#: I'm sorry. Todd, but Mr. Emory felt that it was going too slowly, and that it needed a fresh start. He should have told you.\\[2pt]
+Summary:\\[4pt]
+\textbf{Cible (24 jetons) :} Todd didn't know Susan was taking over the Silk Company account which Todd has been on. Susan feels sorry.
+\end{dialogue}
+
+Seuls 2,1 \% des dialogues d'entraînement dépassent 512 jetons, mais pour eux la perte est importante. Le plus long (\texttt{train\_7368}, 1~578 jetons) est coupé au premier tiers : la suite de la conversation, où l'on parle de signes de suicide sur Facebook et du conseil d'aller aux urgences, disparaît. Sa référence (202 jetons) est elle-même coupée à 128. Un tel exemple apprend au modèle à résumer des informations qu'il ne voit pas, ce qui peut encourager l'invention. Ces cas sont trop rares pour justifier une stratégie particulière (découpage, entrée plus longue), mais nous les avons suivis à part dans l'évaluation (section~\ref{sec:groupes}).
+
+\subsection{Séparation des données et fuite}
+
+Nous avons gardé la séparation officielle : l'entraînement pour apprendre, la validation pour choisir le meilleur checkpoint, le test uniquement pour la mesure finale de chaque modèle. Restait à vérifier qu'aucun dialogue de validation ou de test n'apparaissait déjà dans l'entraînement. Deux contrôles :
+\begin{itemize}
+  \item \textbf{doublons exacts}, par empreinte du texte normalisé : 33 dialogues de validation et 1 dialogue de test sont présents tels quels dans l'entraînement ;
+  \item \textbf{quasi-doublons}, par similarité cosinus TF-IDF sur des n-grammes de 3 à 5 caractères (seuil 0,85) : 108 dialogues de validation et 7 de test ont un quasi-double dans l'entraînement. La lecture des dix paires les plus proches confirme qu'il s'agit de la même conversation, à la casse ou aux espaces près.
+\end{itemize}
+
+Sans correction, le choix du meilleur checkpoint aurait récompensé la mémorisation, et le score de test aurait été légèrement gonflé. Nous avons retiré les 114 dialogues concernés \textbf{de l'entraînement uniquement} (jamais de la validation ni du test, qui restent comparables à d'autres travaux) : l'entraînement passe de 12~460 à 12~346 dialogues.
+
+% ======================================================================
+\section{Le fine-tuning améliore-t-il les résumés ?}
+% ======================================================================
+
+\subsection{Protocole}
+
+Nous avons affiné le modèle entier sur trois quantités de données tirées de l'entraînement nettoyé. Pour une même graine, les sous-ensembles sont emboîtés : les 10 \% sont inclus dans les 30 \%. Pour séparer l'effet des données de celui du hasard, les runs à 10 \% et 30 \% ont été répétés avec deux graines (la graine fixe le tirage des exemples, leur ordre et le dropout).
+
+Tout le reste est identique d'un run à l'autre : modèle de départ, consigne, troncature, optimiseur AdamW (taux 3e-4, lots de 16, échauffement de 5 \%, weight decay 0,01), évaluation de la validation à chaque époque, et choix du meilleur checkpoint sur le ROUGE-L de validation. Moins il y a de données, plus il y a d'époques (8, 5 puis 3), pour que chaque run ait assez de pas pour plafonner : respectivement 624, 1~160 et 2~316 pas. Comme le meilleur checkpoint est retenu, des époques en trop ne pénalisent pas le résultat.
+
+\subsection{Courbes d'apprentissage et choix du modèle}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/courbes.png}
+\caption{Perte d'entraînement, perte de validation et ROUGE-L de validation (génération gloutonne) par époque.}
+\label{fig:courbes}
+\end{figure}
+
+La figure~\ref{fig:courbes} permet de juger si l'apprentissage progresse encore :
+\begin{itemize}
+  \item \textbf{À 10 \%}, la perte de validation atteint son minimum à la 3\textsuperscript{e} époque (1,286 et 1,277 selon la graine), puis remonte jusqu'à 1,321 alors que la perte d'entraînement continue de baisser : c'est le début du sur-apprentissage. Le ROUGE-L de validation, lui, oscille sans tendance nette après la 4\textsuperscript{e} époque.
+  \item \textbf{À 30 \%}, la perte de validation se stabilise dès la 3\textsuperscript{e} époque ; le ROUGE-L culmine à la 2\textsuperscript{e} ou 3\textsuperscript{e}.
+  \item \textbf{À 100 \%}, la perte de validation baisse encore à la 3\textsuperscript{e} époque (1,144), mais le ROUGE-L de validation culmine à la 2\textsuperscript{e} (36,62) : quelques époques de plus réduiraient peut-être la perte, sans gain visible sur la qualité mesurée.
+\end{itemize}
+
+Perte et ROUGE ne racontent donc pas toujours la même histoire. Nous avons choisi le modèle sur le ROUGE-L de validation, plus proche de la tâche, et considéré que \textbf{l'entraînement n'aide plus quand ce score plafonne pendant que la perte de validation remonte}.
+
+\subsection{Effet de la quantité de données}
+
+\begin{table}[H]
+\centering\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{l r c c c c c c c}
+\toprule
+Run & Exemples & Époques & Meilleure & Durée & Val. R-L & Test R-1 & Test R-2 & Test R-L \\
+\midrule
+Baseline & 0 & - & - & - & 13,48 & 20,06 & 6,75 & 18,04 \\
+\texttt{ft-10-s42} & 1~235 & 8 & 4 & 11,2 min & 32,16 & 45,09 & 20,36 & 36,98 \\
+\texttt{ft-10-s43} & 1~235 & 8 & 8 & 11,1 min & 32,06 & 46,09 & 21,53 & 38,40 \\
+\texttt{ft-30-s42} & 3~704 & 5 & 3 & 15,2 min & 33,71 & 47,25 & 22,36 & 39,22 \\
+\texttt{ft-30-s43} & 3~704 & 5 & 2 & 17,7 min & 33,64 & 46,18 & 21,98 & 38,83 \\
+\texttt{ft-100-s42} & 12~346 & 3 & 2 & 26,1 min & 33,83 & 46,64 & 22,69 & \textbf{39,07} \\
+\bottomrule
+\end{tabular}
+\caption{Fine-tuning complet selon la quantité de données. Validation et test générés avec les réglages du tableau~\ref{tab:generation} après rechargement du meilleur checkpoint.}
+\label{tab:runs}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.68\linewidth]{figures/quantite_donnees.png}
+\caption{ROUGE-L de test selon le nombre d'exemples d'entraînement (un point par graine).}
+\label{fig:quantite}
+\end{figure}
+
+Trois constats se dégagent :
+\begin{enumerate}
+  \item \textbf{Le fine-tuning double le score}, de 18,0 à environ 37-39 de ROUGE-L, quelle que soit la quantité de données.
+  \item \textbf{L'essentiel du gain est acquis avec 10 \% des données.} En moyenne sur les graines, le ROUGE-L passe de 37,69 (10 \%) à 39,03 (30 \%), puis à 39,07 (100 \%) : plus d'un point entre 10 \% et 30 \%, presque rien ensuite.
+  \item \textbf{Le hasard pèse autant que la quantité au-delà de 10 \%.} À 10 \%, les deux graines s'écartent de 1,4 point (36,98 contre 38,40), soit plus que l'écart entre 30 \% et 100 \%. À 30 \%, l'écart entre graines tombe à 0,4 point.
+\end{enumerate}
+
+Ces conclusions sont à nuancer. Le run à 100 \% n'a qu'une graine : son écart avec 30 \% (+0,05) est bien inférieur à la variation observée entre graines, et ne permet pas d'affirmer un plateau ni un gain. Le bootstrap sur les dialogues de test (section~\ref{sec:bootstrap}) confirme que \texttt{ft-100-s42} dépasse \texttt{ft-10-s42} de 2,05 points, mais il ne mesure que l'incertitude due au choix des dialogues de test : l'autre graine à 10 \% n'est qu'à 0,67 point du modèle à 100 \%. Le résultat solide est donc le gain par rapport à la baseline ; l'intérêt de dépasser quelques milliers d'exemples n'est pas démontré par nos expériences.
+
+\subsection{Avant et après, sur les mêmes dialogues}
+
+Six dialogues de test ont été tirés au hasard (graine 7) avant de lire les sorties, pour ne pas choisir les exemples favorables. Le tableau~\ref{tab:avant-apres} compare la baseline, le fine-tuning complet à 100 \% et LoRA (section suivante).
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabularx}{\linewidth}{p{1.55cm} Y Y Y p{3.4cm}}
+\toprule
+Dialogue & Baseline & FT 100 \% & LoRA 100 \% & Lecture \\
+\midrule
+\texttt{test\_387} écriture & \en{Don't worry about it.} & \en{\#Person1\# wants to improve the handwriting. \# Person2\# thinks it's important to be patient and perseverance.} & \en{\#Person1\# wants to improve his handwriting but it's still bad. \#Paperson2\# thinks perseverance is important\ldots} & les deux justes et complets ; balises abîmées \\
+\addlinespace
+\texttt{test\_446} restaurant & \en{We'll go to the Steakhouse.} & \en{\ldots Bridget doesn't eat meat. They decide to go to the Carrots tomorrow evening.} & \en{\#Person2\# and Bridget don't eat meat. They go to the Steakhouse and the Kingfisher\ldots} & FT : bonne décision ; LoRA invente et se contredit \\
+\addlinespace
+\texttt{test\_340} chiot & \en{Jack! I'd like to see a picture of my new puppy.} & \en{\#Person1\# wants to see a picture of Jack's new puppy. Jack thinks it's cute.} & \en{\#Person1\# wants to see a picture of Jack's new puppy.} & les deux inversent : c'est le chiot de \pers{1} \\
+\addlinespace
+\texttt{test\_288} pluie & \en{How long does the rainy season last?} & \en{\#Person1\# thinks the rainy season will be over soon. \#Per2\# prefers warm weather but prefers warmer weather.} & \en{\#Person1\# thinks the rain will let up soon because the rainy season will be over soon\ldots} & opinions attribuées au mauvais locuteur ; répétition (FT) \\
+\addlinespace
+\texttt{test\_467} occasion & \en{Tom, what are you thinking of buying second-hand goods?} & \en{\#Person1\# wants to buy a second-hand computer for Tom. Tom thinks the second-hand goods are better\ldots} & identique à FT & \og for Tom \fg{} inventé ; Tom dit en fait \og ça dépend \fg{} \\
+\addlinespace
+\texttt{test\_310} cours & \en{What's your favorite course?} & \en{Daniel likes science most. \#Person1\# likes PE but is interested in science\ldots} & \en{Daniel likes science most. \#Person1\# likes PE and wants to learn more\ldots} & Daniel et \pers{1} sont la même personne \\
+\bottomrule
+\end{tabularx}
+\caption{Les mêmes dialogues de test avant et après adaptation.}
+\label{tab:avant-apres}
+\end{table}
+
+\textbf{Ce qui s'améliore.} Les erreurs typiques de la baseline disparaissent : plus de réplique recopiée à la première personne, les résumés sont à la troisième personne, utilisent les balises de locuteurs et donnent presque toujours l'issue de la conversation. \textbf{Ce qui apparaît.} Des erreurs nouvelles, que la baseline ne pouvait pas commettre puisqu'elle n'affirmait rien : rôles inversés (le chiot, la pluie), détails inventés (\og for Tom \fg{}), une personne dédoublée (Daniel), balises abîmées (\texttt{\#Per2\#}, \texttt{\#Paperson2\#}) et répétitions. Le fine-tuning a appris la \emph{forme} des résumés de DialogSum bien mieux que la \emph{fidélité} au contenu. La section~\ref{sec:eval} mesure ce phénomène.
+
+% ======================================================================
+\section{Peut-on obtenir des gains comparables avec moins de ressources ?}
+% ======================================================================
+
+\subsection{Ce que LoRA entraîne}
+
+Avec LoRA, les poids du modèle d'origine restent figés. Pour chaque matrice adaptée $W$, on apprend une correction de rang faible $\Delta W = BA$, avec $A \in \mathbb{R}^{r \times d_{in}}$ et $B \in \mathbb{R}^{d_{out} \times r}$, multipliée par $\alpha / r$. Nous avons adapté les projections \texttt{q} et \texttt{v} de toutes les couches d'attention, avec $r = 16$, $\alpha = 32$ et un dropout de 0,05.
+
+Le nombre de paramètres entraînés se retrouve par le calcul. FLAN-T5-small a 8 couches d'encodeur (une attention chacune) et 8 couches de décodeur (auto-attention et attention croisée), soit 24 blocs d'attention et 48 matrices \texttt{q} ou \texttt{v}. Chacune projette de $d_{model} = 512$ vers $6 \times 64 = 384$ dimensions, d'où $r(d_{in} + d_{out}) = 16 \times 896 = 14~336$ paramètres par matrice et \textbf{688~128 au total, soit 0,886 \%} des 77,6 millions de paramètres du modèle adapté. C'est exactement le nombre mesuré dans le notebook.
+
+\subsection{Conditions de la comparaison}
+
+Le run LoRA reprend exactement les conditions de \texttt{ft-100-s42} : mêmes 12~346 exemples, même graine, mêmes 3 époques, même sélection sur la validation, mêmes réglages de génération. \textbf{Une seule différence} : le taux d'apprentissage (1e-3 contre 3e-4), car des adaptateurs initialisés à zéro supportent et demandent un taux plus fort. Nous n'avons pas cherché le meilleur taux pour chaque méthode, et chaque méthode n'a qu'une graine. L'écart de qualité observé pourrait donc venir en partie de ce réglage ou du hasard, et pas seulement de la méthode.
+
+\subsection{Qualité et coûts}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+ & FT complet 100 \% & LoRA 100 \% \\
+\midrule
+Paramètres entraînés & 76~961~152 (100 \%) & 688~128 (0,886 \%) \\
+Durée d'entraînement & 26,1 min & 22,1 min ($-$15 \%) \\
+Pic de mémoire GPU & 6,73 Go & 5,68 Go ($-$16 \%) \\
+Taille sauvegardée & 293,6 Mo & 2,6 Mo ($\div$113) \\
+Génération du test (500 dialogues) & 62,0 s & 62,6 s \\
+ROUGE-L de validation & 33,83 & 32,24 \\
+ROUGE-L de test & \textbf{39,07} & 37,70 \\
+\bottomrule
+\end{tabular}
+\caption{Fine-tuning complet contre LoRA, sur un GPU Tesla T4. Toutes les valeurs sont mesurées directement : chronomètre autour de l'entraînement, \texttt{torch.cuda.max\_memory\_allocated}, taille des fichiers sauvegardés.}
+\label{tab:cout}
+\end{table}
+
+LoRA conserve l'essentiel du gain : 19,7 points de ROUGE-L au-dessus de la baseline, contre 21,0 pour le fine-tuning complet. L'écart de 1,3 point est significatif sur l'échantillon de test (intervalle à 95 \% de [0,38~; 2,33], section~\ref{sec:bootstrap}), mais faible devant le gain total.
+
+Le gain de temps et de mémoire est modeste, et cela s'explique. La passe avant et la rétropropagation traversent toujours tout le modèle ; LoRA économise seulement les gradients des poids figés et l'état de l'optimiseur. Avec AdamW en fp32, ces derniers représentent environ $77 \times 10^6 \times 4$ octets $\times 3$ (gradient et deux moments), soit à peu près 0,9 Go. C'est l'ordre de grandeur de la différence mesurée (1,05 Go) : cette décomposition est une \emph{estimation}, seuls le pic total et la durée ont été mesurés. Avec des entrées de 512 jetons et des lots de 16, ce sont les activations qui dominent la mémoire, et LoRA ne les réduit pas. Le gain décisif est ailleurs : \textbf{un adaptateur de 2,6 Mo} au lieu d'un modèle de 294 Mo, facile à versionner, à partager, et à multiplier sur un même modèle de base. La génération coûte le même temps, l'adaptateur n'ajoutant qu'un calcul négligeable.
+
+\subsection{Recommandation sous budget limité}
+
+Sous un budget de calcul serré, \textbf{nous choisirions LoRA}. Il conserve plus de 90 \% du gain sur ROUGE-L et, d'après notre notation, l'essentiel de l'amélioration qui compte pour la tâche : il donne l'issue de la conversation dans 70 \% des cas (85 \% pour le fine-tuning complet, 10 \% pour la baseline), sans commettre plus d'erreurs d'attribution. Il ne fait cependant pas mieux sur la fidélité, le défaut principal des deux approches. Sur un T4, LoRA réduit surtout le stockage ; c'est sur un modèle plus grand, où la mémoire de l'optimiseur devient le facteur limitant, que son avantage en mémoire deviendrait déterminant.
+
+% ======================================================================
+\section{Les résumés sont-ils vraiment meilleurs ?}
+\label{sec:eval}
+% ======================================================================
+
+Nous comparons quatre systèmes sur les 500 dialogues de test : la baseline, le meilleur run à 10 \% choisi sur la \emph{validation} (\texttt{ft-10-s42}, 32,16 contre 32,06), le fine-tuning complet à 100 \% et LoRA à 100 \%.
+
+\subsection{Mesures automatiques}
+
+\begin{itemize}
+  \item \textbf{ROUGE} mesure le recouvrement de mots (ROUGE-1, ROUGE-2) ou de la plus longue sous-séquence commune (ROUGE-L) avec la référence ; avec trois références, nous gardons la meilleure pour chaque résumé.
+  \item \textbf{BERTScore} (\texttt{roberta-large}) compare les représentations contextuelles des mots et tolère les paraphrases.
+\end{itemize}
+Aucune des deux mesures ne voit une inversion de locuteurs, une négation, un nom ou un nombre faux : \og Mark calls Jill \fg{} et \og Jill calls Mark \fg{} partagent tous leurs mots.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccccc}
+\toprule
+Système & ROUGE-1 & ROUGE-2 & ROUGE-L & BERTScore F1 & Mots par résumé \\
+\midrule
+Baseline & 20,09 & 6,76 & 18,02 & 86,82 & 7,1 \\
+FT 10 \% (\texttt{ft-10-s42}) & 45,07 & 20,37 & 36,95 & 90,77 & 24,4 \\
+FT 100 \% & \textbf{46,65} & \textbf{22,73} & \textbf{38,99} & \textbf{91,15} & 24,2 \\
+LoRA 100 \% & 45,66 & 21,32 & 37,67 & 90,88 & 23,8 \\
+\bottomrule
+\end{tabular}
+\caption{Scores automatiques sur le test (500 dialogues, meilleure des trois références par résumé). Les références font 18,8 mots en moyenne.}
+\label{tab:auto}
+\end{table}
+
+L'ordre des systèmes est le même pour toutes les mesures. BERTScore varie peu (86,8 pour une baseline qui recopie une réplique, 91,2 pour le meilleur modèle) : sans recalibrage, il rapproche fortement deux textes du même domaine, même quand leur sens diffère. Les modèles affinés écrivent des résumés plus longs que les références (24 mots contre 18,8), la baseline beaucoup plus courts. Les petits écarts avec le tableau~\ref{tab:runs} (39,07 contre 38,99) viennent d'une agrégation des références légèrement différente entre la bibliothèque \texttt{evaluate} et notre calcul par résumé ; l'ordre est inchangé.
+
+\subsection{Solidité des écarts}
+\label{sec:bootstrap}
+
+Pour savoir si un écart tient au choix des dialogues de test, nous avons utilisé un bootstrap apparié : 1~000 rééchantillonnages des 500 dialogues, en recalculant à chaque fois l'écart moyen de ROUGE-L entre deux systèmes sur les mêmes dialogues.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+Comparaison & Écart de ROUGE-L & IC à 95 \% & Tirages inversés \\
+\midrule
+FT 100 \% $-$ baseline & +20,97 & [19,47~; 22,42] & 0 \% \\
+LoRA 100 \% $-$ baseline & +19,65 & [18,23~; 21,06] & 0 \% \\
+FT 10 \% $-$ baseline & +18,92 & [17,43~; 20,30] & 0 \% \\
+FT 100 \% $-$ FT 10 \% & +2,05 & [1,08~; 3,05] & 0 \% \\
+FT 100 \% $-$ LoRA 100 \% & +1,32 & [0,38~; 2,33] & 0,1 \% \\
+\bottomrule
+\end{tabular}
+\caption{Bootstrap apparié sur le ROUGE-L par dialogue (1~000 tirages).}
+\label{tab:bootstrap}
+\end{table}
+
+Tous les écarts sont solides au regard de l'échantillon de test. Mais le bootstrap ignore la variabilité due à l'entraînement : comme vu en section 3.3, changer de graine à 10 \% déplace le score de 1,4 point. Seuls les écarts avec la baseline résistent sans ambiguïté aux deux sources d'incertitude.
+
+\subsection{Sur quelles conversations les modèles peinent}
+\label{sec:groupes}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrcccc}
+\toprule
+Groupe de dialogues & Effectif & Baseline & FT 10 \% & FT 100 \% & LoRA 100 \% \\
+\midrule
+Courts (premier tiers) & 168 & 19,9 & 40,6 & 42,6 & 41,2 \\
+Moyens & 166 & 18,1 & 37,3 & 39,3 & 38,2 \\
+Longs (dernier tiers) & 166 & 16,1 & 32,9 & 35,1 & 33,6 \\
+\addlinespace
+Non tronqués & 487 & 18,3 & 37,2 & 39,2 & 37,8 \\
+Tronqués (plus de 512 jetons) & 13 & 9,5 & 26,7 & 32,4 & 33,2 \\
+\addlinespace
+Deux locuteurs & 496 & 18,1 & 37,0 & 39,0 & 37,7 \\
+Trois locuteurs & 4 & 7,7 & 33,8 & 38,8 & 37,0 \\
+\bottomrule
+\end{tabular}
+\caption{ROUGE-L moyen par type de conversation, sur le test.}
+\label{tab:groupes}
+\end{table}
+
+Tous les modèles perdent environ 7 points entre le tiers le plus court et le tiers le plus long : plus il y a d'échanges, plus il y a d'informations à condenser et de rôles à attribuer. Les dialogues tronqués sont nettement plus difficiles, ce qui confirme le risque décrit en section 2.3. Le test ne compte que 13 dialogues tronqués et 4 dialogues à trois locuteurs : ces groupes sont trop petits pour conclure, et c'est une limite du jeu de données plus que des modèles.
+
+\subsection{Notation en aveugle}
+
+Pour juger ce que les scores ne voient pas, nous avons noté 80 résumés : 20 dialogues de test, avec les quatre systèmes pour chacun. Les dialogues ont été tirés au hasard (graine 7), en forçant la présence des 4 dialogues à trois locuteurs et de 2 dialogues tronqués. Pour chaque dialogue, les quatre résumés sont mélangés et étiquetés A, B, C et D. La correspondance avec les systèmes est enregistrée dans un fichier séparé, consulté seulement après la notation complète. Chaque résumé reçoit une note de 1 à 3 sur quatre critères, fixés avant de commencer (tableau~\ref{tab:grille}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l Y Y Y}
+\toprule
+Critère & 1 & 2 & 3 \\
+\midrule
+Fidélité & une information fausse ou inventée & une imprécision mineure & rien de faux \\
+Couverture & l'issue principale manque & issue présente, un élément important manque & issue et éléments importants présents \\
+Attribution & un locuteur confondu ou une action mal attribuée & attribution floue & chacun dit et fait ce qu'il a dit et fait \\
+Concision & redondant ou hors sujet & un peu long & direct \\
+\bottomrule
+\end{tabularx}
+\caption{Grille de notation.}
+\label{tab:grille}
+\end{table}
+
+Pour appliquer la grille de la même façon aux quatre systèmes, nous avons fixé trois conventions : une réplique recopiée telle quelle vaut 3 en fidélité (elle n'affirme rien de faux) mais 2 en attribution (on ne sait pas qui parle) ; une réplique inventée qui n'affirme aucun fait vaut 2 en fidélité ; un résumé tautologique ou hors sujet vaut 1 en concision.
+
+\begin{table}[H]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{l cccc cccc c}
+\toprule
+ & \multicolumn{4}{c}{Note moyenne (1 à 3)} & \multicolumn{4}{c}{Part des notes à 1} & ROUGE-L \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Système & Fid. & Couv. & Attr. & Conc. & Fid. & Couv. & Attr. & Conc. & (ces 20) \\
+\midrule
+Baseline & \textbf{2,20} & 1,10 & \textbf{1,90} & \textbf{2,50} & 15 \% & 90 \% & 10 \% & 25 \% & 16,6 \\
+FT 10 \% & 1,40 & 1,50 & 1,45 & 2,30 & 65 \% & 50 \% & 70 \% & 5 \% & 33,5 \\
+FT 100 \% & 1,60 & \textbf{1,95} & 1,70 & 2,30 & 60 \% & 15 \% & 55 \% & 10 \% & 37,6 \\
+LoRA 100 \% & 1,55 & 1,75 & 1,75 & 2,35 & 60 \% & 30 \% & 50 \% & 15 \% & 35,7 \\
+\bottomrule
+\end{tabular}
+\caption{Résultats de la notation en aveugle, 20 résumés par système.}
+\label{tab:notation}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/notation.png}
+\caption{Notation en aveugle : note moyenne et part des erreurs nettes (note 1) par critère.}
+\label{fig:notation}
+\end{figure}
+
+La couverture confirme les scores automatiques : la baseline manque l'issue de la conversation dans 90 \% des cas, le fine-tuning complet dans 15 \%. En fidélité et en attribution, en revanche, l'ordre s'inverse : les modèles affinés contiennent une information fausse dans 60 à 65 \% des cas, contre 15 \% pour la baseline, et confondent les personnes dans 50 à 70 \% des résumés, contre 10 \%. La baseline n'est pas plus fiable pour autant : en recopiant une réplique, elle n'affirme presque rien, et se trompe donc peu.
+
+Le critère qui résume le mieux l'utilité d'un résumé combine les trois : un résumé \emph{utilisable} donne l'issue (couverture d'au moins 2) sans erreur nette (fidélité et attribution d'au moins 2). Sur 20 dialogues, la baseline en produit 2, FT 10 \% en produit 3, FT 100 \% 5 et LoRA 6. Un seul résumé sur 80 obtient 3 partout (FT 100 \% sur la demande d'inscription au cours de géologie). Le fine-tuning améliore donc nettement l'utilité, mais \textbf{trois résumés affinés sur quatre restent inutilisables tels quels}.
+
+\subsection{Accord entre les scores et la notation}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+Corrélation de Spearman avec ROUGE-L & Fidélité & Couverture & Attribution & Concision \\
+\midrule
+80 résumés (4 systèmes) & $-$0,12 & \textbf{+0,62} & +0,08 & +0,09 \\
+ & \small(p = 0,27) & \small(p < 0,001) & \small(p = 0,48) & \small(p = 0,43) \\
+60 résumés (modèles affinés) & +0,29 & +0,48 & +0,34 & +0,32 \\
+ & \small(p = 0,02) & \small(p < 0,001) & \small(p = 0,007) & \small(p = 0,01) \\
+\bottomrule
+\end{tabular}
+\caption{Corrélation entre le ROUGE-L d'un résumé et ses notes.}
+\label{tab:spearman}
+\end{table}
+
+Sur l'ensemble des 80 résumés, ROUGE-L suit la couverture (les mots de l'issue sont présents) mais pas du tout la fidélité ni l'attribution. Entre modèles affinés, les corrélations sont toutes positives mais modérées : ROUGE-L aide à classer des résumés de même nature, pas à repérer une erreur. Les désaccords le montrent : parmi les 20 résumés du quart supérieur en ROUGE-L (37,3 ou plus), \textbf{12 ont une note de 1 en fidélité ou en attribution}. Quelques exemples :
+
+\begin{itemize}
+  \item \textbf{FT 100 \%, ROUGE-L 51,9}, le meilleur score du tirage. Un candidat explique qu'il parle mieux l'anglais qu'il ne le lit et l'écrit, et qu'il s'estime capable de faire du travail de bureau. Le résumé : \en{\#Person2\# can speak English and French well, but \#PA2\# cannot read and write English well, so \#PA1\# thinks \#P2\#'s English is good enough to do desk work.} Le français \og bien parlé \fg{} est faux (il ne tient qu'une conversation simple), l'incapacité à lire est exagérée, et l'avis final est attribué au recruteur.
+  \item \textbf{LoRA, ROUGE-L 48,3.} Jimmy Fox (\pers{1}) loue une voiture ; l'agent lui offre une remise. Le résumé : \en{Jimmy Fox tells \#Person1\# that he made a reservation\ldots{} Mr. Fox wants to offer him a discount\ldots} Les deux rôles sont inversés.
+  \item \textbf{FT 10 \%, ROUGE-L 47,6.} \pers{1} annonce à Kate un divorce ; le résumé écrit \en{Kate tells \#Person1\# that Masha and Hero are getting divorced}.
+  \item \textbf{LoRA, ROUGE-L 39,0.} Un client commande une bouteille d'eau, un sandwich au thon et une soupe. Le résumé : \en{\#Person2\# orders a French Garden Restaurant and drinks bottled water, juice, and Coke.} Il reprend la liste des boissons proposées par la serveuse.
+\end{itemize}
+
+À l'inverse, aucun résumé du quart inférieur n'obtient 3 partout : un score faible signale bien un résumé pauvre, mais un score élevé ne garantit pas un résumé juste.
+
+\subsection{Analyse des erreurs}
+
+En croisant la notation et la lecture des sorties, on peut classer les erreurs des modèles affinés :
+\begin{itemize}
+  \item \textbf{Inversion de rôles}, l'erreur dominante : qui appelle qui, qui possède quoi, qui donne un avis. C'est la cause principale des notes de 1 en attribution, qui touchent 10 à 14 résumés affinés sur 20 selon le système. Les balises \pers{1} et \pers{2} sont abstraites, et le modèle relie mal une balise aux répliques correspondantes.
+  \item \textbf{Faits inventés ou déformés} : une liste reprise au mauvais endroit (la commande au restaurant), un détail ajouté (\og for Tom \fg{}), une décision écartée présentée comme retenue (le karaoké).
+  \item \textbf{Balises abîmées} : \texttt{\#Per2\#}, \texttt{\#Paperson2\#}, \texttt{\#PA1\#}. Elles ne changent pas toujours le sens, mais rendent l'attribution floue.
+  \item \textbf{Répétitions et tautologies} : \en{She is pregnant because she is pregnant}, malgré l'interdiction des trigrammes répétés.
+\end{itemize}
+
+Ces erreurs se concentrent sur les conversations les plus difficiles. Sur les quatre dialogues à trois locuteurs de l'échantillon, 10 des 12 résumés affinés contiennent une information fausse : le modèle ne gère de manière fiable que deux balises. Les longs dialogues cumulent plus de rôles à suivre et d'informations à trier. Le modèle d'origine, lui, a un seul défaut massif : il ne résume pas.
+
+\paragraph{Limites de cette évaluation.} La notation porte sur 20 dialogues seulement et chaque résumé a été noté une seule fois, sans mesure d'accord entre annotateurs. Les écarts entre FT 100 \% et LoRA (par exemple 11 contre 10 erreurs d'attribution) sont trop faibles pour être interprétés. Les dialogues à trois locuteurs et les dialogues tronqués sont trop peu nombreux dans le test pour conclure sur ces cas.
+
+% ======================================================================
+\section*{Conclusion}
+\addcontentsline{toc}{section}{Conclusion}
+% ======================================================================
+
+\paragraph{Ce qui s'est amélioré.} Le fine-tuning transforme un modèle qui recopie une réplique en un modèle qui produit des résumés à la troisième personne, dans le style des références, et qui donnent l'issue de la conversation. ROUGE-L passe de 18,0 à 39,1, un gain robuste au choix des données de test comme à celui de la graine. Ce gain est presque entièrement obtenu avec 1~235 exemples.
+
+\paragraph{Ce qui ne s'est pas amélioré.} La fidélité. Les modèles affinés inventent et, surtout, confondent les personnes dans plus de la moitié de leurs résumés. Ces erreurs sont invisibles pour ROUGE et BERTScore : les meilleurs scores du tirage contiennent souvent des rôles inversés. Un score automatique élevé indique un résumé qui \emph{ressemble} à la référence, pas un résumé \emph{juste}.
+
+\paragraph{Le modèle retenu.} Nous retiendrions \textbf{l'adaptateur LoRA à 100 \%}. Il perd 1,3 point de ROUGE-L face au fine-tuning complet, un écart significatif mais faible, et notre notation ne montre aucune différence nette de fidélité ou d'attribution entre les deux. En contrepartie, il tient en 2,6 Mo au lieu de 294 Mo, s'entraîne un peu plus vite, et se charge sur le modèle de base public en trois lignes. Si seule la qualité comptait, sans contrainte de stockage, le fine-tuning complet à 100 \% resterait le meilleur choix d'après ROUGE et la couverture. Dans les deux cas, ces résumés ne peuvent pas être utilisés sans relecture humaine.
+
+\paragraph{Ce qui renforcerait ces conclusions.}
+\begin{itemize}
+  \item répéter le fine-tuning à 100 \% et LoRA avec plusieurs graines, et ajuster le taux d'apprentissage de chaque méthode séparément ;
+  \item faire noter un plus grand échantillon (au moins 50 dialogues) par plusieurs annotateurs, et mesurer leur accord ;
+  \item mesurer automatiquement l'attribution, par exemple en vérifiant pour chaque phrase du résumé que l'action est bien celle du locuteur cité ;
+  \item tester un modèle plus grand (\texttt{flan-t5-base}) pour savoir si les inversions de rôles viennent de la petite taille du modèle ou de la tâche elle-même ;
+  \item évaluer sur des conversations à plusieurs locuteurs, absentes de DialogSum en pratique.
+\end{itemize}
+
+% ======================================================================
+\appendix
+\section{Reproductibilité}
+% ======================================================================
+
+\paragraph{Environnement.} Google Colab, GPU NVIDIA Tesla T4 (15 Go), Python 3, PyTorch 2.14.1. Bibliothèques : \texttt{transformers} 5.24.0, \texttt{datasets} 4.8.5, \texttt{peft} 0.22.0, \texttt{accelerate} 1.16.0, \texttt{evaluate} 0.4.6, \texttt{rouge\_score} 0.1.2, \texttt{bert\_score} 0.3.13, \texttt{scikit-learn} 1.6.1. Modèle : \texttt{google/flan-t5-small}. Données : \texttt{knkarthick/dialogsum}, lues depuis les fichiers CSV du Hub Hugging Face.
+
+\paragraph{Notebooks.} Les quatre notebooks s'exécutent dans l'ordre sur Colab ; leurs sorties sont écrites dans un dossier Google Drive.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l c Y}
+\toprule
+Notebook & Questions & Contenu \\
+\midrule
+\texttt{01\_donnees\_et\_baseline} & 1, 2 & profil, signaux sur les références, contrôle de fuite, train nettoyé, baseline \\
+\texttt{02\_finetuning\_et\_lora} & 3, 4 & six entraînements, courbes, comparaison, coûts ; un mode reprise recharge les runs déjà entraînés \\
+\texttt{03\_evaluation\_finale} & 5 & ROUGE, BERTScore, bootstrap, groupes, fiche de notation en aveugle et son analyse \\
+\texttt{04\_utiliser\_le\_modele} & livrable & charge les trois modèles et résume un dialogue saisi dans une zone de texte \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Charger l'adaptateur retenu.} L'adaptateur est fourni dans \texttt{modeles/lora-100-s42/} :
+\begin{Verbatim}[fontsize=\small,frame=single,rulecolor=\color{trait}]
+from peft import PeftModel
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+tok = AutoTokenizer.from_pretrained("google/flan-t5-small")
+base = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-small")
+model = PeftModel.from_pretrained(base, "modeles/lora-100-s42").eval()
+
+consigne = "Summarize the following conversation.\n\n{dialogue}\n\nSummary:"
+enc = tok(consigne.format(dialogue=dialogue), max_length=512,
+          truncation=True, return_tensors="pt")
+sortie = model.generate(**enc, num_beams=4, max_new_tokens=128,
+                        no_repeat_ngram_size=3)
+print(tok.decode(sortie[0], skip_special_tokens=True))
+\end{Verbatim}
+
+Sur un dialogue nouveau, écrit pour tester le modèle (le déplacement d'un rendez-vous chez le dentiste), le modèle d'origine invente une réplique (\en{\#Person1\#: Is there anything else I can help you with?}), tandis que l'adaptateur produit un résumé juste : \en{\#Person1\# calls to move the dentist appointment on Tuesday at 10 and \#PA is booked for Thursday at 3.}, avec une balise abîmée.
+
+\end{document}

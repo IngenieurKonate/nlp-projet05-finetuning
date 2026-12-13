@@ -1,0 +1,9 @@
+# Versions installées sur Google Colab (GPU T4). torch est celui du noyau Colab (2.14.1).
+transformers==5.24.0
+datasets==4.8.5
+evaluate==0.4.6
+peft==0.22.0
+accelerate==1.16.0
+rouge_score==0.1.2
+bert_score==0.3.13
+scikit-learn==1.6.1
