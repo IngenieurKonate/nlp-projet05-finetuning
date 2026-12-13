@@ -59,11 +59,11 @@
 % ======================================================================
 \begin{titlepage}
 \centering
-{\large École Nationale des Sciences Appliquées de Tétouan\par}
-\vspace{2pt}
+\includegraphics[width=0.62\linewidth]{figures/logo_ensa.png}\par
+\vspace{0.4cm}
 {\normalsize Département Intelligence Artificielle et Digitalisation\par}
 {\normalsize Filière Data Science, Big Data et Intelligence Artificielle\par}
-\vspace{3.2cm}
+\vspace{2.2cm}
 {\color{bleu}\rule{\linewidth}{1pt}\par}
 \vspace{0.6cm}
 {\large\scshape Rapport du projet 05\par}
@@ -114,7 +114,7 @@ Dans ce projet, nous avons adapté un petit modèle de langue pré-entraîné, \
 
 Toutes les expériences ont été exécutées sur Google Colab avec un GPU NVIDIA Tesla T4 (15 Go). L'implémentation tient en quatre notebooks, décrits en annexe avec l'environnement et la façon de charger le modèle retenu.
 
-\paragraph{En résumé.} Le modèle d'origine ne résume pas : il recopie une réplique (ROUGE-L de 18,0 sur le test). Le fine-tuning complet double ce score (39,1), et la majeure partie du gain est déjà obtenue avec 10 \% des données. LoRA, qui n'entraîne que 0,9 \% des paramètres, atteint 37,7 avec un fichier sauvegardé 113 fois plus petit. Mais la notation en aveugle montre que les modèles affinés se trompent souvent sur les personnes : plus de la moitié de leurs résumés contiennent une erreur d'attribution, que ROUGE ne détecte pas.
+\paragraph{En résumé.} Le modèle d'origine ne résume pas : il recopie une réplique (ROUGE-L de 18,0 sur le test). Le fine-tuning complet double ce score (39,1), et la majeure partie du gain est déjà obtenue avec 10 \% des données. LoRA, qui n'entraîne que 0,9 \% des paramètres, atteint 37,7 avec un fichier sauvegardé 113 fois plus petit. Mais la notation en aveugle montre que les modèles affinés se trompent souvent sur les personnes : la moitié de leurs résumés, ou davantage, contiennent une erreur d'attribution, que ROUGE ne détecte pas.
 
 % ======================================================================
 \section{Ce que le modèle d'origine sait déjà faire}
@@ -621,7 +621,7 @@ Ces erreurs se concentrent sur les conversations les plus difficiles. Sur les qu
 
 \paragraph{Ce qui s'est amélioré.} Le fine-tuning transforme un modèle qui recopie une réplique en un modèle qui produit des résumés à la troisième personne, dans le style des références, et qui donnent l'issue de la conversation. ROUGE-L passe de 18,0 à 39,1, un gain robuste au choix des données de test comme à celui de la graine. Ce gain est presque entièrement obtenu avec 1~235 exemples.
 
-\paragraph{Ce qui ne s'est pas amélioré.} La fidélité. Les modèles affinés inventent et, surtout, confondent les personnes dans plus de la moitié de leurs résumés. Ces erreurs sont invisibles pour ROUGE et BERTScore : les meilleurs scores du tirage contiennent souvent des rôles inversés. Un score automatique élevé indique un résumé qui \emph{ressemble} à la référence, pas un résumé \emph{juste}.
+\paragraph{Ce qui ne s'est pas amélioré.} La fidélité. Les modèles affinés inventent et, surtout, confondent les personnes dans la moitié de leurs résumés ou davantage (50 à 70 \% selon le système). Ces erreurs sont invisibles pour ROUGE et BERTScore : les meilleurs scores du tirage contiennent souvent des rôles inversés. Un score automatique élevé indique un résumé qui \emph{ressemble} à la référence, pas un résumé \emph{juste}.
 
 \paragraph{Le modèle retenu.} Nous retiendrions \textbf{l'adaptateur LoRA à 100 \%}. Il perd 1,3 point de ROUGE-L face au fine-tuning complet, un écart significatif mais faible, et notre notation ne montre aucune différence nette de fidélité ou d'attribution entre les deux. En contrepartie, il tient en 2,6 Mo au lieu de 294 Mo, s'entraîne un peu plus vite, et se charge sur le modèle de base public en trois lignes. Si seule la qualité comptait, sans contrainte de stockage, le fine-tuning complet à 100 \% resterait le meilleur choix d'après ROUGE et la couverture. Dans les deux cas, ces résumés ne peuvent pas être utilisés sans relecture humaine.
 
@@ -665,6 +665,7 @@ tok = AutoTokenizer.from_pretrained("google/flan-t5-small")
 base = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-small")
 model = PeftModel.from_pretrained(base, "modeles/lora-100-s42").eval()
 
+dialogue = "#Person1#: ...\n#Person2#: ..."   # une réplique par ligne
 consigne = "Summarize the following conversation.\n\n{dialogue}\n\nSummary:"
 enc = tok(consigne.format(dialogue=dialogue), max_length=512,
           truncation=True, return_tensors="pt")
@@ -673,6 +674,15 @@ sortie = model.generate(**enc, num_beams=4, max_new_tokens=128,
 print(tok.decode(sortie[0], skip_special_tokens=True))
 \end{Verbatim}
 
-Sur un dialogue nouveau, écrit pour tester le modèle (le déplacement d'un rendez-vous chez le dentiste), le modèle d'origine invente une réplique (\en{\#Person1\#: Is there anything else I can help you with?}), tandis que l'adaptateur produit un résumé juste : \en{\#Person1\# calls to move the dentist appointment on Tuesday at 10 and \#PA is booked for Thursday at 3.}, avec une balise abîmée.
+% ======================================================================
+\section{Liens du projet}
+% ======================================================================
+
+\begin{itemize}[itemsep=8pt]
+  \item \textbf{Dépôt GitHub} : code, notebooks, résultats et adaptateur LoRA.\\
+  \url{https://github.com/IngenieurKonate/nlp-projet05-finetuning}
+  \item \textbf{Dossier Google Drive} : modèles entraînés, prédictions et sorties des notebooks.\\
+  \url{https://drive.google.com/drive/folders/1k-qQUAOPIAM-BoKizpBE_1_xq91QSQsJ?usp=sharing}
+\end{itemize}
 
 \end{document}

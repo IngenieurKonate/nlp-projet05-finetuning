@@ -61,4 +61,9 @@ sortie = model.generate(**enc, num_beams=4, max_new_tokens=128, no_repeat_ngram_
 print(tok.decode(sortie[0], skip_special_tokens=True))
 ```
 
-Modèle complet `ft-100-s42` (294 Mo, sur Drive) : `AutoModelForSeq2SeqLM.from_pretrained("/content/drive/MyDrive/projet05_bachirou/entrainements_existants/02_entrainement/ft-100-s42/modele")`.
+Modèle complet `ft-100-s42` (294 Mo) : il est dans le dossier Google Drive du projet (lien ci-dessous), sous `entrainements_existants/02_entrainement/ft-100-s42/modele`, et se charge avec `AutoModelForSeq2SeqLM.from_pretrained(<ce dossier>)`.
+
+## Liens du projet
+
+- Dépôt GitHub (code, notebooks, résultats, adaptateur LoRA) : https://github.com/IngenieurKonate/nlp-projet05-finetuning
+- Dossier Google Drive (modèles entraînés, prédictions, sorties des notebooks) : https://drive.google.com/drive/folders/1k-qQUAOPIAM-BoKizpBE_1_xq91QSQsJ?usp=sharing
